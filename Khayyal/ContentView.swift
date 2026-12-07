@@ -1,24 +1,16 @@
-//
-//  ContentView.swift
-//  Khayyal
-//
-//  Created by Abdullah on 05/11/1447 AH.
-//
-
 import SwiftUI
 
 struct ContentView: View {
-    var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
-    }
-}
+    @AppStorage("isLoggedIn") var isLoggedIn: Bool = false
+    @AppStorage("userName") var userName: String = ""
 
-#Preview {
-    ContentView()
+    var body: some View {
+        Group {
+            if isLoggedIn {
+                MainTabView(userName: userName)
+            } else {
+                LoginView()
+            }
+        }
+    }
 }

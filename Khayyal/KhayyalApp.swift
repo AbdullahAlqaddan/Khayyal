@@ -2,16 +2,17 @@
 //  KhayyalApp.swift
 //  Khayyal
 //
-//  Created by Abdullah on 05/11/1447 AH.
 //
 
 import SwiftUI
+import SwiftData
 
 @main
 struct KhayyalApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .modelContainer(for: [Horse.self])
         }
     }
 }
