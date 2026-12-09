@@ -33,7 +33,8 @@ struct MarketView: View {
     ]
     @State private var sentRequests = ["شهاب", "نجمة"]
 
-    var myPersonalHorses: [Horse] { allHorses.filter { !$0.isGuestTraining } }
+    // SECURITY (SR-05/T-08): only the member's own (not hosted) horses can be listed
+    var myPersonalHorses: [Horse] { AccessControl.listableHorses(allHorses) }
     
     var body: some View {
         NavigationStack {
@@ -83,7 +84,10 @@ struct MarketView: View {
                             type: req.type,
                             details: req.details,
                             onAccept: { acceptHorse(req) },
-                            onReject: { withAnimation { receivedRequests.removeAll { $0.id == req.id } } }
+                            onReject: {
+                                AuditLogger.log(.trainingRequestRejected, target: req.horseName)   // SECURITY (SR-06)
+                                withAnimation { receivedRequests.removeAll { $0.id == req.id } }
+                            }
                         )
                     }
                 }
@@ -115,8 +119,20 @@ struct MarketView: View {
             ownerName: req.owner,
             trainingProgress: 0.0
         )
+        // SECURITY (SR-02/SR-05): the hosted horse is stored under the signed-in member's account
+        guard AccessControl.assignOwner(newHorse) else {
+            AuditLogger.log(.accessDenied, target: "accept request", success: false)
+            return
+        }
         modelContext.insert(newHorse)
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+            AuditLogger.log(.trainingRequestAccepted, target: req.horseName)
+        } catch {
+            modelContext.rollback()
+            AuditLogger.logError("accept request", error)   // SECURITY (SR-12)
+            return
+        }
         withAnimation { receivedRequests.removeAll { $0.id == req.id } }
     }
 }
@@ -125,6 +141,7 @@ struct SellHorsePickerView: View {
     let myHorses: [Horse]
     var onSelect: (String, String) -> Void
     @State private var price = ""
+    @State private var showPriceError = false   // SECURITY (SR-07)
     @Environment(\.dismiss) var dismiss
     
     var body: some View {
@@ -132,6 +149,9 @@ struct SellHorsePickerView: View {
             Form {
                 Section("حدد سعر البيع") {
                     TextField("السعر (مثلاً: 50,000 ر.س)", text: $price).keyboardType(.numberPad)
+                    if showPriceError {
+                        Text(SafeErrorMessages.invalidPrice).font(.caption).foregroundColor(.red)
+                    }
                 }
                 Section("اختر الخيل") {
                     if myHorses.isEmpty {
@@ -139,10 +159,19 @@ struct SellHorsePickerView: View {
                     } else {
                         ForEach(myHorses) { horse in
                             Button(action: {
-                                if !price.isEmpty {
-                                    onSelect(horse.name, price)
-                                    dismiss()
+                                // SECURITY (SR-07/SR-05/T-08): valid price AND the member owns this horse
+                                guard InputValidator.isValidPrice(price) else {
+                                    showPriceError = true
+                                    AuditLogger.log(.listingRejected, target: "invalid price", success: false)
+                                    return
                                 }
+                                guard AccessControl.canList(horse) else {
+                                    AuditLogger.log(.listingRejected, target: "not owner", success: false)
+                                    return
+                                }
+                                AuditLogger.log(.listingCreated, target: horse.name)
+                                onSelect(horse.name, InputValidator.cleaned(price))
+                                dismiss()
                             }) {
                                 HStack {
                                     Text(horse.name)

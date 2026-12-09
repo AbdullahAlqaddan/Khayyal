@@ -32,6 +32,8 @@ struct AddHorseView: View {
     @State private var selectedImageData: Data?
     @State private var isGuest = false
     @State private var ownerName = ""
+    @State private var showSecurityAlert = false      // SECURITY (SR-07/SR-12)
+    @State private var securityMessage = ""
 
     let breeds = ["عربي أصيل", "إنجليزي", "واهو", "هجين"]
     let horseUsageTypes = ["جمال", "سباق سرعة", "قفز حواجز", "قدرة وتحمل"]
@@ -57,7 +59,18 @@ struct AddHorseView: View {
                         }
                     }
                     .onChange(of: selectedItem) { _, newValue in
-                        Task { if let data = try? await newValue?.loadTransferable(type: Data.self) { selectedImageData = data } }
+                        Task {
+                            if let data = try? await newValue?.loadTransferable(type: Data.self) {
+                                // SECURITY (SR-07): only real images up to 5 MB are accepted
+                                if InputValidator.isAcceptableImage(data) {
+                                    selectedImageData = data
+                                } else {
+                                    AuditLogger.log(.inputRejected, target: "horse image", success: false)
+                                    securityMessage = SafeErrorMessages.invalidImage
+                                    showSecurityAlert = true
+                                }
+                            }
+                        }
                     }
                     TextField("اسم الخيل", text: $name)
                     Picker("السلالة", selection: $selectedBreed) { ForEach(breeds, id: \.self) { Text($0) } }
@@ -110,11 +123,30 @@ struct AddHorseView: View {
                 Button("إلغاء") { dismiss() }
                 Button("حفظ") { saveHorse() }.disabled(name.isEmpty)
             }
+            .alert("تنبيه", isPresented: $showSecurityAlert) {
+                Button("حسناً", role: .cancel) { }
+            } message: {
+                Text(securityMessage)
+            }
         }
         .environment(\.layoutDirection, .rightToLeft)
     }
     
     func saveHorse() {
+        // SECURITY (SR-07): validate all typed input before saving
+        if let problem = InputValidator.validateHorseForm(name: name, fatherName: fatherName, motherName: motherName,
+                                                          isGuest: isGuest, ownerName: ownerName) {
+            AuditLogger.log(.inputRejected, target: "add horse form", success: false)
+            securityMessage = problem
+            showSecurityAlert = true
+            return
+        }
+        let name = InputValidator.cleaned(self.name)
+        let fatherName = InputValidator.cleaned(self.fatherName)
+        let motherName = InputValidator.cleaned(self.motherName)
+        let ownerName = InputValidator.cleaned(self.ownerName)
+        let medals = InputValidator.sanitizedMedals(self.medals)   // SECURITY (SR-02): value integrity
+
         let horse = Horse(
             name: name, breed: selectedBreed, type: selectedHorseType, medals: medals,
             imageData: selectedImageData, dietPlan: selectedDiet == "أخرى" ? otherDiet : selectedDiet,
@@ -123,8 +155,23 @@ struct AddHorseView: View {
             trainingDays: trainingDays, isGuestTraining: isGuest, ownerName: isGuest ? ownerName : "أنا",
             trainingProgress: trainingProgress
         )
+        // SECURITY (SR-02/SR-05): the new record belongs to the signed-in member
+        guard AccessControl.assignOwner(horse) else {
+            securityMessage = SafeErrorMessages.sessionExpired
+            showSecurityAlert = true
+            return
+        }
         modelContext.insert(horse)
-        try? modelContext.save()
-        dismiss()
+        do {
+            try modelContext.save()
+            AuditLogger.log(.horseAdded, target: name)
+            dismiss()
+        } catch {
+            // SECURITY (SR-12): generic message to the user, details only in the log
+            modelContext.rollback()
+            AuditLogger.logError("save horse", error)
+            securityMessage = SafeErrorMessages.saveFailed
+            showSecurityAlert = true
+        }
     }
 } 

@@ -8,19 +8,20 @@ struct LoginView: View {
     
     @State private var name = ""
     @State private var memberID = ""
+    @State private var password = ""   // SECURITY (SR-04/SR-08): never stored; only its salted hash is kept
     @State private var errorMessage = ""
     @State private var showError = false
     
     var isNameValid: Bool {
         let nameRegex = "^[\\p{L} ]+$"
         let nameTest = NSPredicate(format:"SELF MATCHES %@", nameRegex)
-        return nameTest.evaluate(with: name) && !name.isEmpty
+        return nameTest.evaluate(with: name) && !name.isEmpty && name.count <= InputValidator.maxNameLength
     }
     
     var isMemberIDValid: Bool {
         let idRegex = "^[0-9]+$"
         let idTest = NSPredicate(format:"SELF MATCHES %@", idRegex)
-        return idTest.evaluate(with: memberID) && !memberID.isEmpty
+        return idTest.evaluate(with: memberID) && !memberID.isEmpty && memberID.count <= 15
     }
     
     var body: some View {
@@ -56,6 +57,15 @@ struct LoginView: View {
                             )
                     }
                     
+                    // SECURITY (SR-04/SR-08): password field, same style as the fields above
+                    VStack(alignment: .trailing, spacing: 5) {
+                        SecureField("كلمة المرور", text: $password)
+                            .padding()
+                            .background(Color.white)
+                            .cornerRadius(12)
+                            .multilineTextAlignment(.center)
+                    }
+                    
                     Toggle("تذكرني", isOn: $rememberMe)
                         .toggleStyle(SwitchToggleStyle(tint: Color(hex: "#8B6F47")))
                         .foregroundColor(.white)
@@ -71,13 +81,32 @@ struct LoginView: View {
                 }
                 
                 Button(action: {
-                    if isNameValid && isMemberIDValid {
-                        if rememberMe { savedUserName = name }
-                        self.userName = name
-                        UserDefaults.standard.set(true, forKey: "isLoggedIn")
-                        self.isLoggedIn = true
+                    if isNameValid && isMemberIDValid && !password.isEmpty {
+                        // SECURITY (SR-04/SR-08/SR-09): verify the password hash, apply lockout, start a session
+                        let result = AuthService.login(name: name, memberID: memberID, password: password)
+                        password = ""
+                        switch result {
+                        case .success:
+                            showError = false
+                            if rememberMe { savedUserName = name }
+                            self.userName = name
+                            UserDefaults.standard.set(true, forKey: "isLoggedIn")
+                            self.isLoggedIn = true
+                        case .invalidCredentials:
+                            errorMessage = SafeErrorMessages.invalidCredentials
+                            showError = true
+                        case .locked:
+                            errorMessage = SafeErrorMessages.accountLocked
+                            showError = true
+                        case .weakPassword:
+                            errorMessage = SafeErrorMessages.weakPassword
+                            showError = true
+                        case .unavailable:
+                            errorMessage = SafeErrorMessages.unexpected
+                            showError = true
+                        }
                     } else {
-                        errorMessage = "تأكد من كتابة الاسم بالأحرف ورقم العضوية بالأرقام"
+                        errorMessage = "تأكد من كتابة الاسم بالأحرف ورقم العضوية بالأرقام وكلمة المرور"
                         showError = true
                     }
                 }) {

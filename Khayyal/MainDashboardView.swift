@@ -5,7 +5,9 @@ struct MainDashboardView: View {
     var userName: String
     @Binding var selectedTab: Int
     @AppStorage("isLoggedIn") var isLoggedIn: Bool = true
-    @Query(sort: \Horse.name) private var horses: [Horse]
+    @Query(sort: \Horse.name) private var allHorses: [Horse]
+    // SECURITY (SR-01/SR-11): only records owned by the signed-in member reach the screen
+    private var horses: [Horse] { AccessControl.visibleHorses(allHorses) }
     @Environment(\.modelContext) private var modelContext
     @State private var showingAddHorse = false
     @State private var selectedAction: String? = nil
@@ -137,10 +139,23 @@ struct MainDashboardView: View {
     }
 
     private func deleteHorseAtOffsets(offsets: IndexSet) {
+        let visible = horses
         for index in offsets {
-            modelContext.delete(horses[index])
+            let horse = visible[index]
+            // SECURITY (SR-02/SR-05): ownership is re-checked before every delete
+            guard AccessControl.canModify(horse) else {
+                AuditLogger.log(.accessDenied, target: "delete horse", success: false)
+                continue
+            }
+            AuditLogger.log(.horseDeleted, target: horse.name)
+            modelContext.delete(horse)
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            AuditLogger.logError("delete horse", error)   // SECURITY (SR-12): details only in the log
+        }
     }
 }
 

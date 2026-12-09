@@ -27,7 +27,10 @@ final class Horse {
     var isGuestTraining: Bool = false
     var ownerName: String = "أنا"
     var trainingProgress: Double = 0.0
-    
+    // SECURITY (SR-01/SR-02/SR-05): member ID of the account that owns this record.
+    // Set by AccessControl.assignOwner(_:); empty only for records saved by older versions.
+    var ownerMemberID: String = ""
+
     init(name: String, breed: String, type: String, medals: [String] = [], imageData: Data? = nil, dietPlan: String = "", medicalReport: String = "", breedingHistory: String = "", trainingDays: [String] = [], achievements: String = "", isForSale: Bool = false, isForBreeding: Bool = false, isForLease: Bool = false, isGuestTraining: Bool = false, ownerName: String = "أنا", trainingProgress: Double = 0.0) {
         self.name = name
         self.breed = breed

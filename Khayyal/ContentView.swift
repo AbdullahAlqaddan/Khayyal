@@ -6,11 +6,14 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if isLoggedIn {
+            // SECURITY (SR-09): the UserDefaults flag alone is not trusted;
+            // a valid Keychain session is also required.
+            if isLoggedIn && SessionManager.hasValidSession {
                 MainTabView(userName: userName)
             } else {
                 LoginView()
             }
         }
+        .modifier(SessionGuard())   // SECURITY (SR-09): logout, idle and absolute expiry
     }
 }
